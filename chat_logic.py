@@ -3,19 +3,20 @@ from llama_index.core import Settings
 from llama_index.embeddings.ollama import OllamaEmbedding
 from llama_index.llms.ollama import Ollama as LlamaIndexOllama
 
-# Default model names (can be changed by the user in the GUI)
-DEFAULT_LLM_MODEL = 'qwen3:8b-q4_K_M'
 DEFAULT_EMBEDDING_MODEL = 'nomic-embed-text:137m-v1.5-fp16'
 
 def get_ollama_models():
-    """Returns a list of available Ollama models."""
+    """
+    Returns a list of available Ollama models.
+    Returns an empty list if the connection fails.
+    """
     try:
         model_list = ollama.list()
         return [model['name'] for model in model_list['models']]
     except Exception as e:
         print(f"Error getting Ollama models: {e}")
-        # Fallback to default if Ollama service is not running
-        return [DEFAULT_LLM_MODEL]
+        print("Please ensure the Ollama service is running.")
+        return []
 
 def setup_llm_and_embed(llm_model_name: str, embed_model_name: str):
     """

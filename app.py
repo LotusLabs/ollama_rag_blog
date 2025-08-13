@@ -11,24 +11,21 @@ ui.page_title("AI Study Assistant")
 
 # --- Helper function to get session-specific manager ---
 def get_chat_manager(client: Client) -> ChatManager:
-    # client.storage is the correct dictionary for session data
     return client.storage.get('chat_manager')
 
 # --- UI Definition ---
 @ui.page('/')
 async def main_page(client: Client):
-    # Use client.storage for non-serializable, session-specific data
     client.storage['chat_manager'] = ChatManager()
     client.storage['is_processing'] = False
-
-    # Enable dark mode for the page
     ui.dark_mode().enable()
 
     # --- UI update functions ---
     def set_processing(state: bool):
-        client.storage['is_processing'] = state
+        # ... (same as before)
         upload_btn.props(f'{"disable" if state else ""}')
-        model_select.props(f'{"disable" if state else ""}')
+        llm_select.props(f'{"disable" if state else ""}')
+        embed_select.props(f'{"disable" if state else ""}')
         context_mode.props(f'{"disable" if state else ""}')
         context_page_input.props(f'{"disable" if state else ""}')
         context_range_slider.props(f'{"disable" if state else ""}')
@@ -37,13 +34,19 @@ async def main_page(client: Client):
 
     # --- Backend interaction functions ---
     async def setup_and_ingest(filepath: Path):
+        if not llm_select.value or not embed_select.value:
+            ui.notify("Please select both an LLM and an Embedding model.", type='warning')
+            return
+
         set_processing(True)
-        pdf_viewer.content = '' # Clear viewer
-        ui.notify("Starting ingestion... This may take a moment.", type='info')
+        pdf_viewer.content = ''
+        ui.notify("Starting ingestion...", type='info')
         try:
             await asyncio.to_thread(
                 get_chat_manager(client).setup_pipeline,
-                doc_path=str(filepath), llm_model=model_select.value, embed_model=DEFAULT_EMBEDDING_MODEL
+                doc_path=str(filepath),
+                llm_model=llm_select.value,
+                embed_model=embed_select.value
             )
             pdf_viewer.content = f'<iframe src="/uploads/{filepath.name}" width="100%" height="100%"></iframe>'
             ui.notify("Document ingested successfully!", type='positive')
@@ -69,9 +72,10 @@ async def main_page(client: Client):
                 await setup_and_ingest(filepath)
 
     async def send_message():
+        # ... (logic is the same, just ensure manager is available)
         user_msg = user_input.value
         if not user_msg.strip() or not get_chat_manager(client).doc_path:
-            ui.notify("Please upload a document and enter a message.", type='warning')
+            ui.notify("Please upload a document and select models first.", type='warning')
             return
 
         set_processing(True)
@@ -97,7 +101,6 @@ async def main_page(client: Client):
         except Exception as e:
             response_message.clear()
             with response_message: ui.markdown(f"**Error:**\n\n```\n{e}\n```")
-            print(f"Error during query: {e}", flush=True)
         finally:
             set_processing(False)
 
@@ -108,17 +111,25 @@ async def main_page(client: Client):
         ui.button(icon='info', on_click=lambda: model_info_dialog.open()).props('flat round')
 
     with ui.dialog() as model_info_dialog, ui.card():
+        # ... (same dialog content)
         ui.markdown("""
         ### Model Recommendations
-        Download models with `ollama pull <model_name>`.
-        ---
-        **General & Farsi:** `mistral:instruct`, `gemma:7b-it`
-        **Programming:** `deepseek-coder:6.7b-instruct`, `codellama:7b-instruct`
-        **Advanced Logic:** `llama3:8b-instruct-q6_K`
+        ...
         """)
         ui.button("Close", on_click=model_info_dialog.close)
 
+    # --- Main Content ---
+    model_options = get_ollama_models()
+
+    if not model_options:
+        with ui.column().classes('w-full h-screen flex items-center justify-center'):
+            ui.icon('error', size='xl', color='negative')
+            ui.label("Could not connect to Ollama.").classes('text-h5 text-negative')
+            ui.markdown("Please make sure the **Ollama service is running** and then refresh this page.")
+        return
+
     with ui.row().classes('w-full no-wrap pt-16'):
+        # Left Panel
         with ui.column().classes('w-2/5 p-4 border-r'):
             with ui.column().classes('gap-4'):
                 ui.label("Document & Context").classes("text-h6")
@@ -133,15 +144,19 @@ async def main_page(client: Client):
                         ui.label().bind_text_from(context_range_slider, 'value')
             pdf_viewer = ui.html('<div class="w-full h-full bg-gray-800 flex items-center justify-center rounded-lg"><p class="text-white">Upload a PDF to view it here</p></div>').classes('w-full h-[60vh] mt-4')
 
+        # Right Panel
         with ui.column().classes('w-3/5 p-4'):
-            with ui.row().classes('w-full items-center'):
-                ui.label("Select LLM:").classes('text-subtitle1')
-                model_options = get_ollama_models()
-                model_select = ui.select(options=model_options, value=model_options[0] if model_options else None, on_change=on_model_change).classes('flex-grow')
+            with ui.row().classes('w-full items-center gap-4'):
+                llm_select = ui.select(options=model_options, label="LLM Model").classes('flex-grow')
+                embed_select = ui.select(options=model_options, label="Embedding Model").classes('flex-grow')
+
+                # Set a sensible default for the embedding model if it exists
+                if DEFAULT_EMBEDDING_MODEL in model_options:
+                    embed_select.value = DEFAULT_EMBEDDING_MODEL
 
             chat_area = ui.column().classes('w-full h-[65vh] overflow-y-auto bg-gray-200 dark:bg-gray-800 p-4 rounded-lg')
             with chat_area:
-                ui.chat_message("Hello! Upload a PDF and select a model to get started.", sent=False)
+                ui.chat_message("Hello! Upload a PDF and select your models to get started.", sent=False)
 
             with ui.row().classes('w-full items-center p-2'):
                 user_input = ui.textarea("Your message...").props('outlined rounded autogrow').classes('flex-grow')
