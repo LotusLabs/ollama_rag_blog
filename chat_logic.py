@@ -1,114 +1,46 @@
-import ollama
-from llama_index.core import Settings
-from llama_index.embeddings.ollama import OllamaEmbedding
-from llama_index.llms.ollama import Ollama as LlamaIndexOllama
-
-DEFAULT_EMBEDDING_MODEL = 'nomic-embed-text:137m-v1.5-fp16'
-
 import subprocess
-
-def get_ollama_models():
-    """
-    Returns a list of available Ollama models by calling the Ollama CLI.
-    This method is more robust than using the python library.
-    """
-    try:
-        result = subprocess.run(
-            ["ollama", "list"],
-            capture_output=True,
-            text=True,
-            check=True,
-            encoding='utf-8'
-        )
-        lines = result.stdout.strip().split("\n")[1:]  # Skip header
-        models = []
-        for line in lines:
-            parts = line.split()
-            if parts:
-                models.append(parts[0])
-        return models
-    except (subprocess.CalledProcessError, FileNotFoundError) as e:
-        print(f"Error getting Ollama models: {e}")
-        print("Please ensure the Ollama CLI is installed and in your PATH.")
-        return []
-
-def setup_llm_and_embed(llm_model_name: str, embed_model_name: str):
-    """
-    Sets up the LLM and embedding models in LlamaIndex Settings.
-    Also unloads the old model if it exists.
-    """
-    print(f"Setting up models. LLM: {llm_model_name}, Embedding: {embed_model_name}")
-
-    # In LlamaIndex, settings are global. Setting a new one overwrites the old.
-    # The underlying ollama library handles loading/unloading, but we can be explicit
-    # if needed in the future. For now, LlamaIndex handles this.
-
-    Settings.llm = LlamaIndexOllama(model=llm_model_name, request_timeout=300.0)
-    Settings.embed_model = OllamaEmbedding(model_name=embed_model_name)
-
-    print("Models have been set in LlamaIndex.")
-
 import os
 import shutil
 import chromadb
-from llama_index.core import VectorStoreIndex, StorageContext, SimpleDirectoryReader
+import ollama # Need to import ollama for the unload hack
+from llama_index.core import (
+    VectorStoreIndex,
+    StorageContext,
+    SimpleDirectoryReader,
+    Settings,
+    PromptTemplate
+)
 from llama_index.vector_stores.chroma import ChromaVectorStore
+from llama_index.embeddings.ollama import OllamaEmbedding
+from llama_index.llms.ollama import Ollama as LlamaIndexOllama
+from llama_index.core.vector_stores import MetadataFilters, ExactMatchFilter
 import tempfile
 
-# --- Constants ---
+DEFAULT_EMBEDDING_MODEL = 'nomic-embed-text:137m-v1.5-fp16'
 DB_BASE_DIR = "./chroma_db_stores"
 
-def ingest_document(filepath: str):
+def get_ollama_models():
+    """Returns a list of available Ollama models by calling the Ollama CLI."""
+    try:
+        result = subprocess.run(["ollama", "list"], capture_output=True, text=True, check=True, encoding='utf-8')
+        lines = result.stdout.strip().split("\n")[1:]
+        return [line.split()[0] for line in lines if line.split()]
+    except (subprocess.CalledProcessError, FileNotFoundError) as e:
+        print(f"Error getting Ollama models: {e}")
+        return []
+
+def unload_model(model_name: str):
     """
-    Processes and ingests a single document into a dedicated ChromaDB vector store.
-    Returns the path to the persistent storage directory for the document.
+    Sends a request to Ollama to unload a model from memory.
+    This uses a hack by sending a dummy generate request with keep_alive=0.
     """
-    if not os.path.exists(filepath):
-        raise FileNotFoundError(f"Document not found at {filepath}")
-
-    doc_filename = os.path.basename(filepath)
-    persist_dir = os.path.join(DB_BASE_DIR, doc_filename.replace('.', '_'))
-
-    print(f"--- Starting Ingestion for {doc_filename} ---")
-    print(f"Vector store location: {persist_dir}")
-
-    # 1. Wipe and recreate the specific document's vector store directory
-    if os.path.exists(persist_dir):
-        print(f"Wiping previous database at {persist_dir}")
-        shutil.rmtree(persist_dir)
-    os.makedirs(persist_dir, exist_ok=True)
-
-    # 2. Initialize ChromaDB client for this document
-    db = chromadb.PersistentClient(path=persist_dir)
-    chroma_collection = db.get_or_create_collection(doc_filename)
-    vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
-    storage_context = StorageContext.from_defaults(vector_store=vector_store)
-
-    # 3. Load the document
-    # SimpleDirectoryReader needs a directory, so we create a temporary one
-    with tempfile.TemporaryDirectory() as temp_dir:
-        temp_filepath = os.path.join(temp_dir, doc_filename)
-        shutil.copy(filepath, temp_filepath)
-
-        print(f"Loading document: {doc_filename}")
-        documents = SimpleDirectoryReader(temp_dir).load_data()
-        if not documents:
-            print("Could not load any documents.")
-            return None
-        print(f"Loaded {len(documents)} part(s) from the document.")
-
-    # 4. Create index and ingest the document
-    print("Creating index and ingesting document into ChromaDB...")
-    VectorStoreIndex.from_documents(
-        documents,
-        storage_context=storage_context,
-        show_progress=True
-    )
-    print("--- Ingestion Complete ---")
-    return persist_dir
-
-from llama_index.core import PromptTemplate
-from llama_index.core.vector_stores import VectorStoreQuery, MetadataFilters, ExactMatchFilter
+    try:
+        print(f"Attempting to unload model: {model_name}...")
+        ollama.generate(model=model_name, prompt=".", keep_alive=0)
+        print(f"Successfully sent unload instruction for {model_name}.")
+    except Exception as e:
+        # This might fail if the model isn't loaded, which is fine.
+        print(f"Could not unload model {model_name} (it might not be loaded): {e}")
 
 SYSTEM_PROMPT_RAG = """
 You are a helpful study assistant. You will be provided with context from a document.
@@ -124,52 +56,90 @@ User Question: {query_str}
 """
 
 class ChatManager:
-    """Manages the chat state and interaction with the RAG pipeline."""
+    """Manages the RAG pipeline state and interactions."""
     def __init__(self):
+        self.vector_store = None
+        self.storage_context = None
+        self.index = None
         self.query_engine = None
         self.doc_path = None
         self.db_persist_dir = None
+        self.active_llm_model = None
 
-    def setup_pipeline(self, doc_path: str, llm_model: str, embed_model: str):
-        """Sets up the entire pipeline: models, ingestion, and query engine."""
+    def _get_persist_dir(self, doc_path: str, embed_model: str):
+        """Generates a unique directory name based on the document and embedding model."""
+        doc_name = os.path.basename(doc_path).replace('.', '_')
+        model_name = embed_model.replace(':', '_').replace('/', '_')
+        return os.path.join(DB_BASE_DIR, f"{doc_name}_{model_name}")
+
+    def ingest_document(self, doc_path: str, embed_model: str):
+        """
+        Handles the full ingestion pipeline: creating and storing embeddings.
+        This is a slow process and should only be run when necessary.
+        """
+        self.shutdown() # Clear previous state before starting
         self.doc_path = doc_path
-        print("--- Setting up new pipeline ---")
-        setup_llm_and_embed(llm_model, embed_model)
-        self.db_persist_dir = ingest_document(doc_path)
-        if self.db_persist_dir:
-            self.initialize_chat_engine()
+        self.db_persist_dir = self._get_persist_dir(doc_path, embed_model)
+
+        print(f"--- Starting Ingestion for {self.doc_path} ---")
+        print(f"Embedding model: {embed_model}")
+        print(f"Vector store: {self.db_persist_dir}")
+
+        Settings.embed_model = OllamaEmbedding(model_name=embed_model)
+
+        if os.path.exists(self.db_persist_dir):
+            print("Found existing vector store. Loading...")
+            db = chromadb.PersistentClient(path=self.db_persist_dir)
+            self.vector_store = ChromaVectorStore(chroma_collection=db.get_or_create_collection("docs"))
+            self.storage_context = StorageContext.from_defaults(vector_store=self.vector_store, persist_dir=self.db_persist_dir)
+            self.index = VectorStoreIndex.from_vector_store(vector_store=self.vector_store)
         else:
-            raise RuntimeError("Failed to ingest document and set up database.")
-        print("--- Pipeline setup complete ---")
+            print("No existing vector store found. Creating new one...")
+            with tempfile.TemporaryDirectory() as temp_dir:
+                temp_filepath = os.path.join(temp_dir, os.path.basename(doc_path))
+                shutil.copy(doc_path, temp_filepath)
+                documents = SimpleDirectoryReader(temp_dir).load_data()
 
-    def initialize_chat_engine(self):
-        """Initializes the query engine from the persistent vector store."""
-        if not self.db_persist_dir or not os.path.exists(self.db_persist_dir):
-            raise FileNotFoundError(f"ChromaDB directory not found at {self.db_persist_dir}")
+            db = chromadb.PersistentClient(path=self.db_persist_dir)
+            chroma_collection = db.get_or_create_collection("docs")
+            self.vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
+            self.storage_context = StorageContext.from_defaults(vector_store=self.vector_store)
 
-        print(f"Loading ChromaDB client from {self.db_persist_dir}...")
-        doc_filename = os.path.basename(self.doc_path)
-        db = chromadb.PersistentClient(path=self.db_persist_dir)
-        chroma_collection = db.get_collection(doc_filename)
-        vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
+            self.index = VectorStoreIndex.from_documents(
+                documents, storage_context=self.storage_context, show_progress=True
+            )
+            self.index.storage_context.persist(persist_dir=self.db_persist_dir)
 
-        index = VectorStoreIndex.from_vector_store(vector_store=vector_store)
+        print("--- Ingestion and Loading Complete ---")
+
+    def create_query_engine(self, llm_model: str):
+        """
+        Creates a query engine using the currently loaded index and a new LLM.
+        This is a fast operation.
+        """
+        if not self.index:
+            raise RuntimeError("Index not loaded. Please ingest a document first.")
+
+        # Unload the old model if it's different from the new one
+        if self.active_llm_model and self.active_llm_model != llm_model:
+            unload_model(self.active_llm_model)
+
+        print(f"Creating query engine with LLM: {llm_model}")
+        Settings.llm = LlamaIndexOllama(model=llm_model, request_timeout=300.0)
+        self.active_llm_model = llm_model
 
         qa_template = PromptTemplate(SYSTEM_PROMPT_RAG)
-        self.query_engine = index.as_query_engine(
+        self.query_engine = self.index.as_query_engine(
             similarity_top_k=3,
             text_qa_template=qa_template,
             streaming=True
         )
-        print("Query engine initialized.")
+        print("Query engine created.")
 
     def query(self, query_str: str, query_context: dict):
-        """
-        Queries the engine based on a query string and a context dictionary.
-        Yields the response tokens.
-        """
-        if not self.db_persist_dir:
-            raise RuntimeError("Database not initialized. Please load a document first.")
+        """Queries the engine with context-aware filtering."""
+        if not self.query_engine:
+            raise RuntimeError("Query engine not created. Please select an LLM model.")
 
         filters = None
         mode = query_context.get('mode')
@@ -178,50 +148,38 @@ class ChatManager:
             try:
                 page_num = str(int(query_context['page']))
                 filters = MetadataFilters(filters=[ExactMatchFilter(key="page_label", value=page_num)])
-                print(f"Querying on single page: {page_num}")
             except (ValueError, TypeError):
-                yield "Invalid page number. Please enter a valid integer."
+                yield "Invalid page number."
                 return
-
         elif mode == "Page Range" and 'page' in query_context and 'range' in query_context:
             try:
-                center_page = int(query_context['page'])
-                page_range = int(query_context['range'])
-                start_page = max(1, center_page - page_range)
-                end_page = center_page + page_range
-
-                page_labels = [str(p) for p in range(start_page, end_page + 1)]
-
-                # LlamaIndex doesn't have a direct "IN" filter, so we use a list of ExactMatchFilters with OR condition
-                # This is a common pattern for this use case.
+                center_page, page_range = int(query_context['page']), int(query_context['range'])
+                page_labels = [str(p) for p in range(max(1, center_page - page_range), center_page + page_range + 1)]
                 page_filters = [ExactMatchFilter(key="page_label", value=label) for label in page_labels]
                 filters = MetadataFilters(filters=page_filters, condition="or")
-                print(f"Querying on page range: {start_page}-{end_page}")
             except (ValueError, TypeError):
-                yield "Invalid page or range. Please enter valid integers."
+                yield "Invalid page or range."
                 return
 
-        # Re-create query engine with filters if they exist
-        # This is more reliable than trying to filter an existing engine instance
-        db = chromadb.PersistentClient(path=self.db_persist_dir)
-        doc_filename = os.path.basename(self.doc_path)
-        chroma_collection = db.get_collection(doc_filename)
-        vector_store = ChromaVectorStore(chroma_collection=chroma_collection)
-        index = VectorStoreIndex.from_vector_store(vector_store=vector_store)
-
-        qa_template = PromptTemplate(SYSTEM_PROMPT_RAG)
-
-        query_engine = index.as_query_engine(
+        # We need to create a new query engine instance to apply filters
+        filtered_engine = self.index.as_query_engine(
             similarity_top_k=3,
-            text_qa_template=qa_template,
-            filters=filters, # Apply filters here
+            text_qa_template=self.query_engine.text_qa_template,
+            filters=filters,
             streaming=True
         )
 
-        print(f"Querying with: '{query_str}'")
-        response_stream = query_engine.query(query_str)
+        response_stream = filtered_engine.query(query_str)
+        yield from response_stream.response_gen
 
-        if hasattr(response_stream, 'response_gen'):
-            yield from response_stream.response_gen
-        else:
-            yield "Streaming not supported by this response."
+    def shutdown(self):
+        """Releases resources, including unloading the active LLM."""
+        if self.active_llm_model:
+            unload_model(self.active_llm_model)
+            self.active_llm_model = None
+
+        self.vector_store = None
+        self.storage_context = None
+        self.index = None
+        self.query_engine = None
+        print("ChatManager resources released.")
