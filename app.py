@@ -42,7 +42,6 @@ async def main_page(client: Client):
             await asyncio.to_thread(manager.ingest_document, doc_path, embed_select.value)
             pdf_viewer.content = f'<iframe src="/uploads/{doc_path.name}" width="100%" height="100%"></iframe>'
             ui.notify("Document processed. You can now select an LLM to chat.", type='positive')
-            await handle_llm_change() # Try to init chat engine with current LLM
         except Exception as e:
             ui.notify(f"Error during ingestion: {e}", type='negative', multi_line=True)
         finally:
