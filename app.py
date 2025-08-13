@@ -54,44 +54,40 @@ async def main_page(client: Client):
             send_button.enable()
 
         if message:
-            ui.notify(message, type='info', timeout=3000)
+            ui.notify(message, type='info')
 
-    # --- Handler Functions with Debugging ---
+    # --- Handler Functions ---
     async def handle_upload(e):
-        ui.notify("DEBUG: handle_upload started")
         filepath = UPLOADS_DIR / e.name
         with open(filepath, 'wb') as f: f.write(e.content.read())
         client.storage['current_doc_path'] = str(filepath)
         pdf_viewer.content = f'<iframe src="/uploads/{filepath.name}" width="100%" height="100%"></iframe>'
-        update_ui_state("doc_uploaded", f"DEBUG: Uploaded {e.name}. Ready to process.")
+        update_ui_state("doc_uploaded", f"Uploaded {e.name}. Ready to process.")
 
     async def handle_ingestion():
-        ui.notify("DEBUG: handle_ingestion started")
-        update_ui_state("processing", "DEBUG: Processing document...")
+        update_ui_state("processing", "Processing document...")
         manager = get_chat_manager(client)
         doc_path = Path(client.storage['current_doc_path'])
         embed_model = embed_select.value
         try:
             await asyncio.to_thread(manager.ingest_document, doc_path, embed_model)
-            update_ui_state("ingestion_done", "DEBUG: Ingestion successful.")
+            update_ui_state("ingestion_done", "Document processed. Please select a chat model.")
         except Exception as e:
-            update_ui_state("doc_uploaded", f"DEBUG: Ingestion failed: {e}")
+            update_ui_state("doc_uploaded", f"Error: {e}")
 
     async def handle_llm_change():
-        ui.notify("DEBUG: handle_llm_change started")
-        update_ui_state("processing", f"DEBUG: Loading {llm_select.value}...")
+        update_ui_state("processing", f"Loading {llm_select.value}...")
         manager = get_chat_manager(client)
         try:
             await asyncio.to_thread(manager.set_llm, llm_select.value)
             chat_area.clear()
             with chat_area:
                 ui.chat_message(f"Ready to chat using {llm_select.value}.", sent=False)
-            update_ui_state("llm_ready", f"DEBUG: LLM set to {llm_select.value}")
+            update_ui_state("llm_ready", f"Switched to LLM: {llm_select.value}")
         except Exception as e:
-            update_ui_state("ingestion_done", f"DEBUG: LLM change failed: {e}")
+            update_ui_state("ingestion_done", f"Error: {e}")
 
     async def send_message():
-        ui.notify("DEBUG: send_message started")
         user_msg = user_input.value
         if not user_msg.strip(): return
 
@@ -102,23 +98,25 @@ async def main_page(client: Client):
             response_message = ui.chat_message(sent=False)
             with response_message: ui_spinner = ui.spinner(size='lg')
 
-        update_ui_state("processing", "DEBUG: Querying...")
+        update_ui_state("processing")
         try:
+            # This is the non-blocking way to handle the synchronous generator
             query_context = {"mode": context_mode.value, "page": context_page_input.value, "range": context_range_slider.value}
             response_generator = await asyncio.to_thread(manager.query, user_msg, query_context)
 
             ui_spinner.visible = False
             response_content = ""
-            for token in response_generator:
-                response_content += token
-                response_message.clear()
-                with response_message: ui.markdown(response_content)
-                await asyncio.sleep(0.01)
-            ui.notify("DEBUG: Query successful")
+            while True:
+                try:
+                    token = await asyncio.to_thread(next, response_generator)
+                    response_content += token
+                    response_message.clear()
+                    with response_message: ui.markdown(response_content)
+                except StopIteration:
+                    break
         except Exception as e:
             response_message.clear()
             with response_message: ui.markdown(f"**Error:**\n\n```\n{e}\n```")
-            ui.notify(f"DEBUG: Query failed: {e}")
         finally:
             update_ui_state("llm_ready")
 
@@ -136,8 +134,7 @@ async def main_page(client: Client):
         **General & Farsi:** `mistral:instruct`, `gemma:7b-it`
         **Programming:** `deepseek-coder:6.7b-instruct`, `codellama:7b-instruct`
         **Advanced Logic:** `llama3:8b-instruct-q6_K`
-        """)
-        ui.button("Close", on_click=model_info_dialog.close)
+        """); ui.button("Close", on_click=model_info_dialog.close)
 
     model_options = get_ollama_models()
     if not model_options:
@@ -173,6 +170,6 @@ async def main_page(client: Client):
                 user_input = ui.textarea("Your message...").props('outlined rounded autogrow').classes('flex-grow')
                 send_button = ui.button(icon='send', on_click=send_message)
 
-    update_ui_state("init", "DEBUG: App initialized.")
+    update_ui_state("init")
 
 ui.run()
