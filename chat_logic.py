@@ -89,8 +89,8 @@ class ChatManager:
 
     def query(self, query_str: str, query_context: dict):
         """Queries the engine with context-aware filtering."""
-        if not self.index or not self.active_llm_model:
-            raise RuntimeError("Pipeline not ready. Ingest a document and select an LLM.")
+        if not self.index:
+            raise RuntimeError("Pipeline not ready. Please ingest a document first.")
 
         filters = None
         mode = query_context.get('mode')
