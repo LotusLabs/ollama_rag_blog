@@ -93,6 +93,7 @@ def ingest_document(filepath: str):
     return persist_dir
 
 from llama_index.core import PromptTemplate
+from llama_index.core.vector_stores import VectorStoreQuery, MetadataFilters, ExactMatchFilter
 
 SYSTEM_PROMPT_RAG = """
 You are a helpful study assistant. You will be provided with context from a document.
@@ -146,8 +147,6 @@ class ChatManager:
             streaming=True
         )
         print("Query engine initialized.")
-
-from llama_index.core.vector_stores import VectorStoreQuery, MetadataFilters, ExactMatchFilter
 
     def query(self, query_str: str, query_context: dict):
         """
