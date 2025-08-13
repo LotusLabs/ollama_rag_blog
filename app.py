@@ -150,7 +150,7 @@ async def main_page(client: Client):
             with ui.card().classes('w-full'):
                 ui.label("2. Process Document").classes("text-h6")
                 embed_select = ui.select(options=model_options, label="Embedding Model").classes('w-full')
-                if DEFAULT_EMBEDDING_MODEL in model_options: embed_select.value = DEFAULT_EMBEYDDING_MODEL
+                if DEFAULT_EMBEDDING_MODEL in model_options: embed_select.value = DEFAULT_EMBEDDING_MODEL
                 ingest_btn = ui.button("Process Document", on_click=handle_ingestion).classes('w-full')
             with ui.card().classes('w-full'):
                 ui.label("Query Context").classes("text-h6")
