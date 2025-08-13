@@ -11,21 +11,22 @@ ui.page_title("AI Study Assistant")
 
 # --- Helper function to get session-specific manager ---
 def get_chat_manager(client: Client) -> ChatManager:
-    return client.storage.user.get('chat_manager')
+    # client.storage is the correct dictionary for session data
+    return client.storage.get('chat_manager')
 
 # --- UI Definition ---
 @ui.page('/')
 async def main_page(client: Client):
     # Use client.storage for non-serializable, session-specific data
-    client.storage.user['chat_manager'] = ChatManager()
-    client.storage.user['is_processing'] = False
+    client.storage['chat_manager'] = ChatManager()
+    client.storage['is_processing'] = False
 
     # Enable dark mode for the page
     ui.dark_mode().enable()
 
     # --- UI update functions ---
     def set_processing(state: bool):
-        client.storage.user['is_processing'] = state
+        client.storage['is_processing'] = state
         upload_btn.props(f'{"disable" if state else ""}')
         model_select.props(f'{"disable" if state else ""}')
         context_mode.props(f'{"disable" if state else ""}')
@@ -58,12 +59,12 @@ async def main_page(client: Client):
     async def handle_upload(e):
         filepath = UPLOADS_DIR / e.name
         with open(filepath, 'wb') as f: f.write(e.content.read())
-        client.storage.user['current_doc_path'] = str(filepath)
+        client.storage['current_doc_path'] = str(filepath)
         await setup_and_ingest(filepath)
 
     async def on_model_change():
-        if 'current_doc_path' in client.storage.user:
-            filepath = Path(client.storage.user['current_doc_path'])
+        if 'current_doc_path' in client.storage:
+            filepath = Path(client.storage['current_doc_path'])
             if filepath.exists():
                 await setup_and_ingest(filepath)
 
@@ -101,18 +102,15 @@ async def main_page(client: Client):
             set_processing(False)
 
     # --- Page Layout Components ---
-    # Header must be a top-level element, not nested
     with ui.header(elevated=True).classes('bg-primary text-white'):
         ui.label("AI Study Assistant").classes('text-h5')
         ui.space()
         ui.button(icon='info', on_click=lambda: model_info_dialog.open()).props('flat round')
 
-    # The dialog for model info
     with ui.dialog() as model_info_dialog, ui.card():
         ui.markdown("""
         ### Model Recommendations
         Download models with `ollama pull <model_name>`.
-
         ---
         **General & Farsi:** `mistral:instruct`, `gemma:7b-it`
         **Programming:** `deepseek-coder:6.7b-instruct`, `codellama:7b-instruct`
@@ -120,9 +118,7 @@ async def main_page(client: Client):
         """)
         ui.button("Close", on_click=model_info_dialog.close)
 
-    # Main content area with padding-top to avoid header overlap
     with ui.row().classes('w-full no-wrap pt-16'):
-        # Left Panel
         with ui.column().classes('w-2/5 p-4 border-r'):
             with ui.column().classes('gap-4'):
                 ui.label("Document & Context").classes("text-h6")
@@ -137,7 +133,6 @@ async def main_page(client: Client):
                         ui.label().bind_text_from(context_range_slider, 'value')
             pdf_viewer = ui.html('<div class="w-full h-full bg-gray-800 flex items-center justify-center rounded-lg"><p class="text-white">Upload a PDF to view it here</p></div>').classes('w-full h-[60vh] mt-4')
 
-        # Right Panel
         with ui.column().classes('w-3/5 p-4'):
             with ui.row().classes('w-full items-center'):
                 ui.label("Select LLM:").classes('text-subtitle1')
@@ -152,5 +147,4 @@ async def main_page(client: Client):
                 user_input = ui.textarea("Your message...").props('outlined rounded autogrow').classes('flex-grow')
                 send_button = ui.button(icon='send', on_click=send_message)
 
-# Run the app
 ui.run()
