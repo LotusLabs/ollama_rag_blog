@@ -29,14 +29,8 @@ def get_ollama_models():
         print(f"Error getting Ollama models: {e}")
         return []
 
-def unload_model(model_name: str):
-    """Sends a request to Ollama to unload a model from memory."""
-    try:
-        print(f"Attempting to unload model: {model_name}...")
-        ollama.generate(model=model_name, prompt=".", keep_alive=0)
-        print(f"Successfully sent unload instruction for {model_name}.")
-    except Exception as e:
-        print(f"Could not unload model {model_name} (it might not be loaded): {e}")
+# Removing the unload_model function as it causes instability with the Ollama server.
+# Relying on Ollama's default 5-minute keep-alive is more stable.
 
 SYSTEM_PROMPT_RAG = """
 You are a helpful study assistant. Use the provided context to answer the user's question.
@@ -54,7 +48,6 @@ class ChatManager:
     def __init__(self):
         self.index = None
         self.doc_path = None
-        self.active_llm_model = None
 
     def ingest_document(self, doc_path: str, embed_model: str):
         """
@@ -90,12 +83,8 @@ class ChatManager:
             self.index.storage_context.persist(persist_dir=db_persist_dir)
 
     def set_llm(self, llm_model: str):
-        """Sets the LLM for the chat, unloading the previous one if necessary."""
-        if self.active_llm_model and self.active_llm_model != llm_model:
-            unload_model(self.active_llm_model)
-
+        """Sets the LLM for the chat."""
         Settings.llm = LlamaIndexOllama(model=llm_model, request_timeout=300.0)
-        self.active_llm_model = llm_model
         print(f"LLM set to: {llm_model}")
 
     def query(self, query_str: str, query_context: dict):
@@ -132,8 +121,7 @@ class ChatManager:
 
     def shutdown(self):
         """Releases resources."""
-        if self.active_llm_model:
-            unload_model(self.active_llm_model)
-            self.active_llm_model = None
         self.index = None
+        # By setting the index to None, we ensure the ChromaDB client object
+        # can be garbage collected, which releases file handles.
         print("ChatManager resources released.")
