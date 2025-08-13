@@ -12,9 +12,18 @@ UPLOADS_DIR = Path("uploads")
 UPLOADS_DIR.mkdir(exist_ok=True)
 app.add_static_files('/uploads', str(UPLOADS_DIR))
 ui.page_title("AI Study Assistant")
+STOP_SENTINEL = object() # Unique object to signal the end of the stream
 
 def get_chat_manager(client: Client) -> ChatManager:
     return client.storage.get('chat_manager')
+
+# --- Helper for non-blocking iteration ---
+def get_next_token(generator):
+    """Safely gets the next token from a generator, returning a sentinel value on completion."""
+    try:
+        return next(generator)
+    except StopIteration:
+        return STOP_SENTINEL
 
 # --- UI Definition ---
 @ui.page('/')
@@ -24,37 +33,14 @@ async def main_page(client: Client):
 
     # --- Centralized UI State Update Function ---
     def update_ui_state(state: str, message: str = ""):
-        """Updates all UI elements based on the application's state."""
-        ingest_btn.disable()
-        llm_select.disable()
-        user_input.disable()
-        send_button.disable()
-        spinner.visible = False
-
-        if state == "init":
-            upload_btn.enable()
-            embed_select.enable()
-        elif state == "processing":
-            upload_btn.disable()
-            embed_select.disable()
-            spinner.visible = True
-        elif state == "doc_uploaded":
-            upload_btn.enable()
-            embed_select.enable()
-            ingest_btn.enable()
-        elif state == "ingestion_done":
-            upload_btn.enable()
-            embed_select.enable()
-            llm_select.enable()
-        elif state == "llm_ready":
-            upload_btn.enable()
-            embed_select.enable()
-            llm_select.enable()
-            user_input.enable()
-            send_button.enable()
-
-        if message:
-            ui.notify(message, type='info')
+        # ... (same as before)
+        ingest_btn.disable(); llm_select.disable(); user_input.disable(); send_button.disable(); spinner.visible = False
+        if state == "init": upload_btn.enable(); embed_select.enable()
+        elif state == "processing": upload_btn.disable(); embed_select.disable(); spinner.visible = True
+        elif state == "doc_uploaded": upload_btn.enable(); embed_select.enable(); ingest_btn.enable()
+        elif state == "ingestion_done": upload_btn.enable(); embed_select.enable(); llm_select.enable()
+        elif state == "llm_ready": upload_btn.enable(); embed_select.enable(); llm_select.enable(); user_input.enable(); send_button.enable()
+        if message: ui.notify(message, type='info')
 
     # --- Handler Functions ---
     async def handle_upload(e):
@@ -100,20 +86,18 @@ async def main_page(client: Client):
 
         update_ui_state("processing")
         try:
-            # This is the non-blocking way to handle the synchronous generator
             query_context = {"mode": context_mode.value, "page": context_page_input.value, "range": context_range_slider.value}
             response_generator = await asyncio.to_thread(manager.query, user_msg, query_context)
 
             ui_spinner.visible = False
             response_content = ""
             while True:
-                try:
-                    token = await asyncio.to_thread(next, response_generator)
-                    response_content += token
-                    response_message.clear()
-                    with response_message: ui.markdown(response_content)
-                except StopIteration:
+                token = await asyncio.to_thread(get_next_token, response_generator)
+                if token is STOP_SENTINEL:
                     break
+                response_content += token
+                response_message.clear()
+                with response_message: ui.markdown(response_content)
         except Exception as e:
             response_message.clear()
             with response_message: ui.markdown(f"**Error:**\n\n```\n{e}\n```")
@@ -127,14 +111,7 @@ async def main_page(client: Client):
         ui.button(icon='info', on_click=lambda: model_info_dialog.open()).props('flat round')
 
     with ui.dialog() as model_info_dialog, ui.card():
-        ui.markdown("""
-        ### Model Recommendations
-        Download models with `ollama pull <model_name>`.
-        ---
-        **General & Farsi:** `mistral:instruct`, `gemma:7b-it`
-        **Programming:** `deepseek-coder:6.7b-instruct`, `codellama:7b-instruct`
-        **Advanced Logic:** `llama3:8b-instruct-q6_K`
-        """); ui.button("Close", on_click=model_info_dialog.close)
+        ui.markdown("""..."""); ui.button("Close", on_click=model_info_dialog.close)
 
     model_options = get_ollama_models()
     if not model_options:
