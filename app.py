@@ -52,7 +52,7 @@ async def main_page(client: Client):
             await asyncio.to_thread(manager.set_llm, llm_select.value)
             chat_area.clear()
             with chat_area:
-                ui.chat_message(f"Ready to chat using {llm_select.value}.", sent=False, text_color='white')
+                ui.chat_message(f"Ready to chat using {llm_select.value}.", sent=False)
             update_ui_state("llm_ready")
         except Exception as e:
             update_ui_state("ingestion_done", f"Error setting LLM: {e}")
@@ -64,7 +64,7 @@ async def main_page(client: Client):
         manager = get_chat_manager(client)
         with chat_area:
             ui.chat_message(user_msg, sent=True)
-            response_message = ui.chat_message(sent=False, text_color='white')
+            response_message = ui.chat_message(sent=False)
             with response_message: ui_spinner = ui.spinner(size='lg')
 
         update_ui_state("processing_chat")
@@ -139,7 +139,7 @@ async def main_page(client: Client):
 
                     chat_area = ui.column().classes('w-full flex-grow overflow-y-auto p-4')
                     with chat_area:
-                        ui.chat_message("Welcome! Upload a PDF and select a chat model to get started.", sent=False, text_color='white')
+                        ui.chat_message("Welcome! Upload a PDF and select a chat model to get started.", sent=False)
 
                     with ui.row().classes('w-full items-center p-2 border-t border-slate-700'):
                         upload_btn = ui.upload(on_upload=handle_upload_and_ingest, auto_upload=True).props('flat dense round icon=attach_file tooltip="Upload PDF"')
