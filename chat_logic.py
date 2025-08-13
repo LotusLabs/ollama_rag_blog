@@ -5,17 +5,31 @@ from llama_index.llms.ollama import Ollama as LlamaIndexOllama
 
 DEFAULT_EMBEDDING_MODEL = 'nomic-embed-text:137m-v1.5-fp16'
 
+import subprocess
+
 def get_ollama_models():
     """
-    Returns a list of available Ollama models.
-    Returns an empty list if the connection fails.
+    Returns a list of available Ollama models by calling the Ollama CLI.
+    This method is more robust than using the python library.
     """
     try:
-        model_list = ollama.list()
-        return [model['name'] for model in model_list['models']]
-    except Exception as e:
+        result = subprocess.run(
+            ["ollama", "list"],
+            capture_output=True,
+            text=True,
+            check=True,
+            encoding='utf-8'
+        )
+        lines = result.stdout.strip().split("\n")[1:]  # Skip header
+        models = []
+        for line in lines:
+            parts = line.split()
+            if parts:
+                models.append(parts[0])
+        return models
+    except (subprocess.CalledProcessError, FileNotFoundError) as e:
         print(f"Error getting Ollama models: {e}")
-        print("Please ensure the Ollama service is running.")
+        print("Please ensure the Ollama CLI is installed and in your PATH.")
         return []
 
 def setup_llm_and_embed(llm_model_name: str, embed_model_name: str):
