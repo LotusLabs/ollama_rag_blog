@@ -23,42 +23,37 @@ async def main_page(client: Client):
     ui.dark_mode().enable()
 
     # --- Centralized UI State Update Function ---
-    def update_ui_state(state: str = "init", message: str = ""):
-        """
-        Updates all UI elements based on the application's state.
-        States: init, processing, doc_uploaded, ingestion_done, llm_ready, chatting
-        """
-        manager = get_chat_manager(client)
-
-        # Default states
-        upload_btn.enable()
-        embed_select.enable()
+    def update_ui_state(state: str, message: str = ""):
+        """Updates all UI elements based on the application's state."""
+        # By default, most things are disabled until conditions are met.
         ingest_btn.disable()
         llm_select.disable()
         user_input.disable()
         send_button.disable()
+        spinner.visible = False
 
-        if state == "init":
-            pass # Default states are correct
+        manager = get_chat_manager(client)
+        if state == "init": # Initial state, waiting for upload
+            upload_btn.enable()
+            embed_select.enable()
         elif state == "processing":
             upload_btn.disable()
             embed_select.disable()
-            ingest_btn.disable()
-            llm_select.disable()
-            user_input.disable()
-            send_button.disable()
             spinner.visible = True
-        elif state == "doc_uploaded":
+        elif state == "doc_uploaded": # File is selected, ready to be ingested
+            upload_btn.enable()
+            embed_select.enable()
             ingest_btn.enable()
-        elif state == "ingestion_done":
+        elif state == "ingestion_done": # Ingestion is done, ready to select LLM
+            upload_btn.enable()
+            embed_select.enable()
             llm_select.enable()
-        elif state == "llm_ready":
+        elif state == "llm_ready": # LLM is selected, ready to chat
+            upload_btn.enable()
+            embed_select.enable()
             llm_select.enable()
             user_input.enable()
             send_button.enable()
-
-        if state != "processing":
-            spinner.visible = False
 
         if message:
             ui.notify(message)
@@ -74,7 +69,6 @@ async def main_page(client: Client):
     async def handle_ingestion():
         update_ui_state("processing", "Processing document...")
         manager = get_chat_manager(client)
-        manager.shutdown()
         doc_path = Path(client.storage['current_doc_path'])
         embed_model = embed_select.value
 
@@ -89,7 +83,7 @@ async def main_page(client: Client):
         manager = get_chat_manager(client)
 
         try:
-            await asyncio.to_thread(manager.create_query_engine, llm_select.value)
+            await asyncio.to_thread(manager.set_llm, llm_select.value)
             chat_area.clear()
             with chat_area:
                 ui.chat_message(f"Ready to chat using {llm_select.value}.", sent=False)
@@ -128,8 +122,7 @@ async def main_page(client: Client):
 
     # --- Page Layout ---
     with ui.header(elevated=True).classes('bg-primary text-white'):
-        ui.label("AI Study Assistant").classes('text-h5')
-        ui.space()
+        ui.label("AI Study Assistant").classes('text-h5'); ui.space()
         spinner = ui.spinner(color='white', size='md')
         ui.button(icon='info', on_click=lambda: model_info_dialog.open()).props('flat round')
 
