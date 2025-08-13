@@ -25,30 +25,28 @@ async def main_page(client: Client):
     # --- Centralized UI State Update Function ---
     def update_ui_state(state: str, message: str = ""):
         """Updates all UI elements based on the application's state."""
-        # By default, most things are disabled until conditions are met.
         ingest_btn.disable()
         llm_select.disable()
         user_input.disable()
         send_button.disable()
         spinner.visible = False
 
-        manager = get_chat_manager(client)
-        if state == "init": # Initial state, waiting for upload
+        if state == "init":
             upload_btn.enable()
             embed_select.enable()
         elif state == "processing":
             upload_btn.disable()
             embed_select.disable()
             spinner.visible = True
-        elif state == "doc_uploaded": # File is selected, ready to be ingested
+        elif state == "doc_uploaded":
             upload_btn.enable()
             embed_select.enable()
             ingest_btn.enable()
-        elif state == "ingestion_done": # Ingestion is done, ready to select LLM
+        elif state == "ingestion_done":
             upload_btn.enable()
             embed_select.enable()
             llm_select.enable()
-        elif state == "llm_ready": # LLM is selected, ready to chat
+        elif state == "llm_ready":
             upload_btn.enable()
             embed_select.enable()
             llm_select.enable()
@@ -56,42 +54,44 @@ async def main_page(client: Client):
             send_button.enable()
 
         if message:
-            ui.notify(message)
+            ui.notify(message, type='info', timeout=3000)
 
-    # --- Handler Functions ---
+    # --- Handler Functions with Debugging ---
     async def handle_upload(e):
+        ui.notify("DEBUG: handle_upload started")
         filepath = UPLOADS_DIR / e.name
         with open(filepath, 'wb') as f: f.write(e.content.read())
         client.storage['current_doc_path'] = str(filepath)
         pdf_viewer.content = f'<iframe src="/uploads/{filepath.name}" width="100%" height="100%"></iframe>'
-        update_ui_state("doc_uploaded", f"Uploaded {e.name}. Ready to process.")
+        update_ui_state("doc_uploaded", f"DEBUG: Uploaded {e.name}. Ready to process.")
 
     async def handle_ingestion():
-        update_ui_state("processing", "Processing document...")
+        ui.notify("DEBUG: handle_ingestion started")
+        update_ui_state("processing", "DEBUG: Processing document...")
         manager = get_chat_manager(client)
         doc_path = Path(client.storage['current_doc_path'])
         embed_model = embed_select.value
-
         try:
             await asyncio.to_thread(manager.ingest_document, doc_path, embed_model)
-            update_ui_state("ingestion_done", "Document processed. Please select a chat model.")
+            update_ui_state("ingestion_done", "DEBUG: Ingestion successful.")
         except Exception as e:
-            update_ui_state("doc_uploaded", f"Error: {e}")
+            update_ui_state("doc_uploaded", f"DEBUG: Ingestion failed: {e}")
 
     async def handle_llm_change():
-        update_ui_state("processing", f"Loading {llm_select.value}...")
+        ui.notify("DEBUG: handle_llm_change started")
+        update_ui_state("processing", f"DEBUG: Loading {llm_select.value}...")
         manager = get_chat_manager(client)
-
         try:
             await asyncio.to_thread(manager.set_llm, llm_select.value)
             chat_area.clear()
             with chat_area:
                 ui.chat_message(f"Ready to chat using {llm_select.value}.", sent=False)
-            update_ui_state("llm_ready", f"Switched to LLM: {llm_select.value}")
+            update_ui_state("llm_ready", f"DEBUG: LLM set to {llm_select.value}")
         except Exception as e:
-            update_ui_state("ingestion_done", f"Error: {e}")
+            update_ui_state("ingestion_done", f"DEBUG: LLM change failed: {e}")
 
     async def send_message():
+        ui.notify("DEBUG: send_message started")
         user_msg = user_input.value
         if not user_msg.strip(): return
 
@@ -102,7 +102,7 @@ async def main_page(client: Client):
             response_message = ui.chat_message(sent=False)
             with response_message: ui_spinner = ui.spinner(size='lg')
 
-        update_ui_state("processing")
+        update_ui_state("processing", "DEBUG: Querying...")
         try:
             query_context = {"mode": context_mode.value, "page": context_page_input.value, "range": context_range_slider.value}
             response_generator = await asyncio.to_thread(manager.query, user_msg, query_context)
@@ -114,20 +114,30 @@ async def main_page(client: Client):
                 response_message.clear()
                 with response_message: ui.markdown(response_content)
                 await asyncio.sleep(0.01)
+            ui.notify("DEBUG: Query successful")
         except Exception as e:
             response_message.clear()
             with response_message: ui.markdown(f"**Error:**\n\n```\n{e}\n```")
+            ui.notify(f"DEBUG: Query failed: {e}")
         finally:
             update_ui_state("llm_ready")
 
     # --- Page Layout ---
     with ui.header(elevated=True).classes('bg-primary text-white'):
         ui.label("AI Study Assistant").classes('text-h5'); ui.space()
-        spinner = ui.spinner(color='white', size='md')
+        spinner = ui.spinner(color='white', size='md'); spinner.visible = False
         ui.button(icon='info', on_click=lambda: model_info_dialog.open()).props('flat round')
 
     with ui.dialog() as model_info_dialog, ui.card():
-        ui.markdown("""..."""); ui.button("Close", on_click=model_info_dialog.close)
+        ui.markdown("""
+        ### Model Recommendations
+        Download models with `ollama pull <model_name>`.
+        ---
+        **General & Farsi:** `mistral:instruct`, `gemma:7b-it`
+        **Programming:** `deepseek-coder:6.7b-instruct`, `codellama:7b-instruct`
+        **Advanced Logic:** `llama3:8b-instruct-q6_K`
+        """)
+        ui.button("Close", on_click=model_info_dialog.close)
 
     model_options = get_ollama_models()
     if not model_options:
@@ -163,6 +173,6 @@ async def main_page(client: Client):
                 user_input = ui.textarea("Your message...").props('outlined rounded autogrow').classes('flex-grow')
                 send_button = ui.button(icon='send', on_click=send_message)
 
-    update_ui_state("init")
+    update_ui_state("init", "DEBUG: App initialized.")
 
 ui.run()
