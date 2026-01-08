@@ -9,3 +9,5 @@ llama-index-embeddings-ollama
 llama-index-vector-stores-chroma
 llama-index-llms-ollama
 pypdf
+nicegui
+python-multipart
